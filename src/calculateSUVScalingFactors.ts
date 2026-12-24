@@ -96,6 +96,55 @@ const deepEquals = (
 };
 
 /**
+ * The SUVbw factors of pixel values that take no injected dose: GML values are
+ * SUVbw already, and the Philips SUVScaleFactor takes CNTS values to SUVbw.
+ *
+ * @param {InstanceMetadata[]} instances
+ * @returns {number[] | undefined} undefined for any other values
+ */
+function getDirectFactors(instances: InstanceMetadata[]): number[] | undefined {
+  const { Units } = instances[0];
+
+  if (Units === 'GML') {
+    // assumes that GML indicates SUVbw instead of SUVlbm
+    return instances.map(() => 1);
+  }
+  if (Units !== 'CNTS') {
+    return undefined;
+  }
+
+  const factors = instances.map(
+    instance => instance.PhilipsPETPrivateGroup?.SUVScaleFactor
+  );
+  return factors.every(factor => !!factor) ? (factors as number[]) : undefined;
+}
+
+/**
+ * Whether the instances have what the dose at the time of the scan takes. A
+ * weight, dose or half-life of zero counts as missing.
+ *
+ * @param {InstanceMetadata[]} instances
+ * @returns {boolean}
+ */
+function hasDose(instances: InstanceMetadata[]): boolean {
+  const {
+    PatientWeight,
+    RadionuclideTotalDose,
+    RadionuclideHalfLife,
+  } = instances[0];
+
+  if (!PatientWeight || !RadionuclideTotalDose || !RadionuclideHalfLife) {
+    return false;
+  }
+  try {
+    calculateDecayCorrection(instances);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Calculate the SUV factor
  *
  * Note: Rescale Slope / Intercept must still be applied. These must be applied
@@ -145,6 +194,12 @@ export default function calculateSUVScalingFactors(
     throw new Error(
       'The set of instances does not appear to come from one Series. Every instance must have identical values for series-level metadata properties'
     );
+  }
+
+  // Without the dose these units still give SUVbw, and none of the other factors.
+  const directFactors = getDirectFactors(instances);
+  if (directFactors && !hasDose(instances)) {
+    return directFactors.map(suvbw => ({ suvbw }));
   }
 
   // Treat null, undefined and zero as a missing PatientWeight.
