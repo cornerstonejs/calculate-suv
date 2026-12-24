@@ -215,3 +215,109 @@ describe('calculateSUVScalingFactor Error Handling', () => {
     );
   });
 });
+
+// GML values are SUVbw already, and the Philips SUVScaleFactor takes CNTS values
+// to SUVbw. Neither uses the injected dose.
+describe('Units whose SUVbw needs no injected dose', () => {
+  const complete: InstanceMetadata = {
+    CorrectedImage: ['ATTN', 'DECY'],
+    Units: 'GML',
+    RadionuclideHalfLife: 6586.2,
+    RadionuclideTotalDose: 370e6,
+    RadiopharmaceuticalStartDateTime: '20250101100000',
+    DecayCorrection: 'START',
+    PatientWeight: 75,
+    PatientSize: 1.8,
+    PatientSex: 'M',
+    SeriesDate: '20250101',
+    SeriesTime: '110000',
+    AcquisitionDate: '20250101',
+    AcquisitionTime: '110000',
+  };
+  const philips = (SUVScaleFactor: number | undefined) => ({
+    Units: 'CNTS',
+    PhilipsPETPrivateGroup: {
+      SUVScaleFactor,
+      ActivityConcentrationScaleFactor: 1.602563,
+    },
+  });
+  const missing: { [name: string]: Partial<InstanceMetadata> } = {
+    RadionuclideTotalDose: { RadionuclideTotalDose: undefined },
+    'RadionuclideTotalDose above 0': { RadionuclideTotalDose: 0 },
+    RadionuclideHalfLife: { RadionuclideHalfLife: undefined },
+    PatientWeight: { PatientWeight: undefined },
+    'start time': { RadiopharmaceuticalStartDateTime: undefined },
+    'start time before the scan': {
+      RadiopharmaceuticalStartDateTime: '20250101120000',
+    },
+  };
+  const names = Object.keys(missing);
+
+  it.each(names)('gives SUVbw for GML without a %s', name => {
+    expect(
+      calculateSUVScalingFactors([{ ...complete, ...missing[name] }])
+    ).toEqual([{ suvbw: 1 }]);
+  });
+
+  it.each(names)(
+    'gives SUVbw for CNTS with a SUVScaleFactor without a %s',
+    name => {
+      const instances = [0.000551, 0.000552].map(factor => ({
+        ...complete,
+        ...philips(factor),
+        ...missing[name],
+      }));
+
+      expect(calculateSUVScalingFactors(instances)).toEqual([
+        { suvbw: 0.000551 },
+        { suvbw: 0.000552 },
+      ]);
+    }
+  );
+
+  it.each(names.filter(name => !name.endsWith('above 0')))(
+    'throws for BQML without a %s',
+    name => {
+      expect(() =>
+        calculateSUVScalingFactors([
+          { ...complete, Units: 'BQML', ...missing[name] },
+        ])
+      ).toThrow();
+    }
+  );
+
+  it('throws for CNTS without a SUVScaleFactor and without a dose', () => {
+    expect(() =>
+      calculateSUVScalingFactors([
+        {
+          ...complete,
+          ...philips(undefined),
+          RadionuclideTotalDose: undefined,
+        },
+      ])
+    ).toThrow('RadionuclideTotalDose value not found');
+  });
+
+  it('still gives every factor when the dose is known', () => {
+    const [factors] = calculateSUVScalingFactors([complete]);
+
+    expect(Object.keys(factors).sort()).toEqual([
+      'suvbsa',
+      'suvbw',
+      'suvlbm',
+      'suvlbmJanma',
+    ]);
+  });
+
+  it('still needs an attenuation and decay corrected image', () => {
+    expect(() =>
+      calculateSUVScalingFactors([
+        {
+          ...complete,
+          CorrectedImage: ['ATTN'],
+          RadionuclideTotalDose: undefined,
+        },
+      ])
+    ).toThrow('CorrectedImage must contain');
+  });
+});

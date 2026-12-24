@@ -18,10 +18,14 @@ export interface PhilipsPETPrivateGroup {
 export interface InstanceMetadata {
   CorrectedImage: string[] | string; // The dcmjs naturalize produces a string value for single item arrays :-(
   Units: string; // 'BQML' | 'CNTS' | 'GML'; // Units (0x0054,0x1001)
-  RadionuclideHalfLife: number; // 	RadionuclideHalfLife(0x0018,0x1075)	in	Radiopharmaceutical	Information	Sequence(0x0054,0x0016)
-  RadionuclideTotalDose: number;
+
+  // Marked as optional because GML, and CNTS with a Philips SUVScaleFactor, give
+  // SUVbw without them. All other units require them.
+  RadionuclideHalfLife?: number; // 	RadionuclideHalfLife(0x0018,0x1075)	in	Radiopharmaceutical	Information	Sequence(0x0054,0x0016)
+  RadionuclideTotalDose?: number;
+  PatientWeight?: number;
+
   DecayCorrection: string; //'ADMIN' | 'START';
-  PatientWeight: number;
   SeriesDate: string;
   SeriesTime: string;
   AcquisitionDate: string;
